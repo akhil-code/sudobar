@@ -102,6 +102,31 @@ struct BluetoothModelTests {
         #expect(model.status(of: .headphones) == .connected && model.errorMessage == nil)
     }
 
+    @Test func disconnectsTheSavedDeviceAndKeepsTheChoice() async throws {
+        let bluetooth = FakeBluetooth()
+        let model = BluetoothModel(service: bluetooth, store: FakeBluetoothStore())
+        model.choose("00-04", for: .mouse)
+        #expect(model.status(of: .mouse) == .connected)
+
+        bluetooth.failure = .stillConnected
+        await model.disconnect(.mouse)
+        #expect(model.status(of: .mouse) == .connected)
+        #expect(model.errorMessage?.hasPrefix("Couldn't disconnect Pebble.") == true)
+
+        bluetooth.failure = nil
+        bluetooth.isHolding = true
+        let task = Task { await model.disconnect(.mouse) }
+        for _ in 0..<100 where model.status(of: .mouse) == .connected { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.status(of: .mouse) == .disconnecting)
+        // Connecting waits its turn.
+        await model.connect(.mouse)
+        #expect(bluetooth.requests.isEmpty)
+        bluetooth.isHolding = false
+        await task.value
+        #expect(model.status(of: .mouse) == .disconnected && model.errorMessage == nil)
+        #expect(model.saved[.mouse]?.id == "00-04")
+    }
+
     @Test func readsNothingWithoutAccess() {
         let bluetooth = FakeBluetooth()
         bluetooth.access = .notAsked
@@ -581,7 +606,15 @@ private final class FakeBluetooth: BluetoothService {
         requests.append(id)
         while isHolding { await Task.yield() }
         if let failure { throw failure }
-        if let index = devices.firstIndex(where: { $0.id == id }) { devices[index].isConnected = true }
+        setConnected(true, id)
+    }
+    func disconnect(_ id: BluetoothDevice.ID) async throws {
+        while isHolding { await Task.yield() }
+        if let failure { throw failure }
+        setConnected(false, id)
+    }
+    private func setConnected(_ connected: Bool, _ id: BluetoothDevice.ID) {
+        if let index = devices.firstIndex(where: { $0.id == id }) { devices[index].isConnected = connected }
     }
 }
 

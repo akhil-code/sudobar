@@ -143,6 +143,7 @@ private struct SampleBluetooth: BluetoothService {
         ]
     }
     func connect(_ id: BluetoothDevice.ID) {}
+    func disconnect(_ id: BluetoothDevice.ID) {}
 }
 
 private struct SampleBluetoothStore: BluetoothStore {

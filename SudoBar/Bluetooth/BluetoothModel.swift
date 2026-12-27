@@ -10,14 +10,15 @@ final class BluetoothModel {
     }
 
     enum Status {
-        case notChosen, disconnected, connecting, connected
+        case notChosen, disconnected, connecting, connected, disconnecting
     }
 
     private(set) var access: BluetoothAccess
     private(set) var devices: [BluetoothDevice] = []
     private(set) var saved: [BluetoothKind: SavedBluetoothDevice] = [:]
     private(set) var errorMessage: String?
-    private var connecting: Set<BluetoothDevice.ID> = []
+    /// Devices that are connecting or disconnecting.
+    private var inProgress: [BluetoothDevice.ID: Status] = [:]
 
     private let service: any BluetoothService
     private let store: any BluetoothStore
@@ -63,8 +64,8 @@ final class BluetoothModel {
 
     func status(of kind: BluetoothKind) -> Status {
         guard let id = saved[kind]?.id else { return .notChosen }
-        if devices.contains(where: { $0.id == id && $0.isConnected }) { return .connected }
-        return connecting.contains(id) ? .connecting : .disconnected
+        if let status = inProgress[id] { return status }
+        return devices.contains { $0.id == id && $0.isConnected } ? .connected : .disconnected
     }
 
     /// Devices known to be of this kind, then those that could be: low-energy devices don't say
@@ -93,14 +94,26 @@ final class BluetoothModel {
     }
 
     func connect(_ kind: BluetoothKind) async {
-        guard let device = saved[kind], connecting.insert(device.id).inserted else { return }
+        await change(kind, to: .connecting, failure: "Couldn't connect to", service.connect)
+    }
+
+    func disconnect(_ kind: BluetoothKind) async {
+        await change(kind, to: .disconnecting, failure: "Couldn't disconnect", service.disconnect)
+    }
+
+    private func change(
+        _ kind: BluetoothKind, to status: Status, failure: String,
+        _ action: (BluetoothDevice.ID) async throws -> Void
+    ) async {
+        guard let device = saved[kind], inProgress[device.id] == nil else { return }
+        inProgress[device.id] = status
         errorMessage = nil
         do {
-            try await service.connect(device.id)
+            try await action(device.id)
         } catch {
-            errorMessage = "Couldn't connect to \(device.name). \(error.localizedDescription)"
+            errorMessage = "\(failure) \(device.name). \(error.localizedDescription)"
         }
-        connecting.remove(device.id)
+        inProgress[device.id] = nil
         refresh()
     }
 

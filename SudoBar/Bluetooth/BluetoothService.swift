@@ -6,13 +6,14 @@ enum BluetoothAccess {
 }
 
 enum BluetoothError: LocalizedError {
-    case off, notPaired, outOfReach
+    case off, notPaired, outOfReach, stillConnected
 
     var errorDescription: String? {
         switch self {
         case .off: "Bluetooth is off."
         case .notPaired: "It is no longer paired with this Mac."
         case .outOfReach: "Check that it is on, nearby and not in use by another device."
+        case .stillConnected: "It is still connected. Try again, or turn it off."
         }
     }
 }
@@ -26,6 +27,8 @@ protocol BluetoothService {
     func pairedDevices() -> [BluetoothDevice]
     /// Returns once connected. Call it once at a time for each device.
     func connect(_ id: BluetoothDevice.ID) async throws
+    /// Returns once disconnected. The device stays paired.
+    func disconnect(_ id: BluetoothDevice.ID) async throws
 }
 
 /// Lists devices with IOBluetooth, which knows every device paired with this Mac.
@@ -86,19 +89,50 @@ final class SystemBluetoothService: NSObject, BluetoothService {
         }
     }
 
+    func disconnect(_ id: BluetoothDevice.ID) async throws {
+        guard let device = systemDevices().first(where: { $0.addressString == id }) else {
+            throw BluetoothError.notPaired
+        }
+        guard device.isConnected() else { return }
+        if let uuid = lowEnergyID(of: device) {
+            try await disconnectLowEnergy(id, uuid)
+        } else {
+            _ = device.closeConnection()
+        }
+        // Neither call says when it is done, so check the connection itself for up to 5 seconds.
+        for _ in 0..<50 {
+            if !device.isConnected() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw BluetoothError.stillConnected
+    }
+
+    /// macOS itself keeps keyboards and mice connected, so ending only this app's use of the
+    /// device isn't enough. The forced call isn't documented, so check that it exists. It is
+    /// ignored unless this app is connected to the device too.
+    private func disconnectLowEnergy(_ id: BluetoothDevice.ID, _ uuid: UUID) async throws {
+        if connected[uuid] == nil { try await connect(id) }
+        guard let central, let peripheral = connected.removeValue(forKey: uuid) else { return }
+        let selector = NSSelectorFromString("cancelPeripheralConnection:force:")
+        guard central.responds(to: selector) else { return central.cancelPeripheralConnection(peripheral) }
+        typealias Cancel = @convention(c) (CBCentralManager, Selector, CBPeripheral, Bool) -> Void
+        unsafeBitCast(central.method(for: selector), to: Cancel.self)(central, selector, peripheral, true)
+    }
+
     private func start(_ id: BluetoothDevice.ID) {
         guard let central, central.state == .poweredOn else { return finish(id, .failure(BluetoothError.off)) }
         guard let device = systemDevices().first(where: { $0.addressString == id }) else {
             return finish(id, .failure(BluetoothError.notPaired))
         }
-        if device.isConnected() { return finish(id, .success(())) }
-
         if let uuid = lowEnergyID(of: device) {
             guard let peripheral = central.retrievePeripherals(withIdentifiers: [uuid]).first else {
                 return finish(id, .failure(BluetoothError.notPaired))
             }
             attempts[id]?.peripheral = peripheral
+            // Succeeds at once if macOS is already connected to it.
             central.connect(peripheral)
+        } else if device.isConnected() {
+            finish(id, .success(()))
         } else {
             attempts[id]?.device = device
             // Calls `connectionComplete` when done.

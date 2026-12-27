@@ -41,7 +41,7 @@ struct PanelView: View {
             }
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 320)
         .background(WindowVisibilityReader { visible in
             isPanelVisible = visible
             bluetooth.setUpdating(visible)
@@ -72,6 +72,7 @@ private struct DockSection: View {
     var body: some View {
         SwitchRow(
             title: "Auto-hide Dock",
+            symbol: "dock.rectangle",
             isOn: Binding(get: { model.isAutoHideEnabled }, set: { model.setAutoHide($0) })
         )
         .disabled(!model.isAvailable)
@@ -88,20 +89,24 @@ private struct AwakeSection: View {
     var body: some View {
         SwitchRow(
             title: "Keep screen awake",
+            symbol: "sun.max",
             isOn: Binding(get: { model.isEnabled }, set: { model.setEnabled($0) })
         )
         if model.isEnabled {
             VStack(alignment: .leading, spacing: 4) {
-                Picker("Keep awake for", selection: Binding(get: { model.limit }, set: { model.setLimit($0) })) {
+                Picker(selection: Binding(get: { model.limit }, set: { model.setLimit($0) })) {
                     ForEach(AwakeLimit.allCases) { limit in
                         Text(limit.title).tag(limit)
                     }
+                } label: {
+                    IconLabel("Keep awake for", symbol: "timer")
                 }
                 .foregroundStyle(.secondary)
                 if let endDate = model.endDate {
                     Text("Until \(endDate, format: .dateTime.hour().minute())")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .padding(.leading, IconLabel.textInset)
                 }
             }
         }
@@ -136,7 +141,7 @@ private struct BluetoothSection: View {
     }
 }
 
-/// An icon, a device menu and a connect button on one line.
+/// An icon, a device menu and a connect or disconnect button on one line.
 private struct BluetoothRow: View {
     let kind: BluetoothKind
     let model: BluetoothModel
@@ -149,10 +154,10 @@ private struct BluetoothRow: View {
     var body: some View {
         let choices = model.choices(for: kind)
         let status = model.status(of: kind)
-        HStack(spacing: 8) {
+        HStack(spacing: IconLabel.spacing) {
             Image(systemName: kind.symbol)
                 .foregroundStyle(.secondary)
-                .frame(width: 20)
+                .frame(width: IconLabel.iconWidth)
                 .help(kind.title)
                 .accessibilityHidden(true)
             Picker(kind.title, selection: Binding(get: { model.saved[kind]?.id }, set: choose)) {
@@ -170,19 +175,25 @@ private struct BluetoothRow: View {
             .labelsHidden()
             .fullWidthButton()
             .help(model.saved[kind]?.name ?? kind.title)
-            Button { Task { await model.connect(kind) } } label: {
-                // The hidden text keeps every state the same size.
-                Text("Connect")
-                    .opacity(status == .connecting || status == .connected ? 0 : 1)
+            Button {
+                Task {
+                    if status == .connected { await model.disconnect(kind) } else { await model.connect(kind) }
+                }
+            } label: {
+                // The hidden text, the longest title, keeps the button the same size.
+                Text("Disconnect")
+                    .hidden()
                     .overlay {
-                        if status == .connecting { ProgressView().controlSize(.small) }
-                        if status == .connected { Image(systemName: "checkmark").foregroundStyle(.green) }
+                        switch status {
+                        case .notChosen, .disconnected: Text("Connect")
+                        case .connected: Text("Disconnect")
+                        case .connecting, .disconnecting: ProgressView().controlSize(.small)
+                        }
                     }
             }
             .fixedSize()
-            .disabled(status != .disconnected)
-            .help(statusTitle(status))
-            .accessibilityLabel("\(statusTitle(status)), \(kind.title)")
+            .disabled(status != .disconnected && status != .connected)
+            .accessibilityLabel("\(actionTitle(status)), \(kind.title)")
         }
     }
 
@@ -198,11 +209,12 @@ private struct BluetoothRow: View {
         if let settings = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") { openURL(settings) }
     }
 
-    private func statusTitle(_ status: BluetoothModel.Status) -> String {
+    private func actionTitle(_ status: BluetoothModel.Status) -> String {
         switch status {
         case .notChosen, .disconnected: "Connect"
-        case .connecting: "Connecting…"
-        case .connected: "Connected"
+        case .connecting: "Connecting"
+        case .connected: "Disconnect"
+        case .disconnecting: "Disconnecting"
         }
     }
 }
@@ -212,8 +224,8 @@ private struct SoundSection: View {
     let micMeter: MicMeterModel
 
     var body: some View {
-        DevicePicker(title: "Sound output", direction: .output, model: model)
-        DevicePicker(title: "Sound input", direction: .input, model: model)
+        DevicePicker(title: "Sound output", symbol: "speaker.wave.2", direction: .output, model: model)
+        DevicePicker(title: "Sound input", symbol: "mic", direction: .input, model: model)
         MicMeterRow(model: micMeter)
         if let message = model.errorMessage {
             ErrorText(message)
@@ -245,7 +257,7 @@ private struct MicMeterRow: View {
                     : Text("−∞ dBFS")
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Input level")
+                        IconLabel("Input level", symbol: "waveform")
                         Spacer()
                         value.monospacedDigit()
                     }
@@ -262,13 +274,14 @@ private struct MicMeterRow: View {
 
 private struct DevicePicker: View {
     let title: String
+    let symbol: String
     let direction: AudioDirection
     let model: SoundModel
 
     var body: some View {
         let state = model.state(for: direction)
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
+            IconLabel(title, symbol: symbol)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Picker(title, selection: Binding(
@@ -297,7 +310,7 @@ private struct StorageSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            StatRow(title: "Storage", value: model.disk.map { "\(Format.percent($0.usedFraction)) used" })
+            StatRow(title: "Storage", symbol: "internaldrive", value: model.disk.map { "\(Format.percent($0.usedFraction)) used" })
             if let disk = model.disk {
                 ProgressView(value: disk.usedFraction)
                     .accessibilityHidden(true)
@@ -315,13 +328,13 @@ private struct StatsSection: View {
     var body: some View {
         let stats = model.stats
         VStack(alignment: .leading, spacing: 6) {
-            Text("System")
+            IconLabel("System", symbol: "gauge.with.dots.needle.50percent")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            UsageRow(title: "CPU", fraction: stats.cpu)
-            UsageRow(title: "Memory", fraction: stats.memory)
-            UsageRow(title: "GPU", fraction: stats.gpu)
-            StatRow(title: "Download / Upload", value: speeds(stats))
+            UsageRow(title: "CPU", symbol: "cpu", fraction: stats.cpu)
+            UsageRow(title: "Memory", symbol: "memorychip", fraction: stats.memory)
+            UsageRow(title: "GPU", symbol: "square.3.layers.3d", fraction: stats.gpu)
+            StatRow(title: "Download / Upload", symbol: "arrow.up.arrow.down", value: speeds(stats))
         }
     }
 
@@ -334,12 +347,13 @@ private struct StatsSection: View {
 /// A title, a bar and a percentage on one line. The fixed widths line the bars up.
 private struct UsageRow: View {
     let title: String
+    let symbol: String
     let fraction: Double?
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title)
-                .frame(width: 60, alignment: .leading)
+            IconLabel(title, symbol: symbol)
+                .frame(width: IconLabel.textInset + 56, alignment: .leading)
             ProgressView(value: fraction ?? 0)
                 .accessibilityHidden(true)
             Text(fraction.map { Format.percent($0) } ?? "–")
@@ -354,11 +368,12 @@ private struct UsageRow: View {
 /// A title and its value. A dash stands for a value that isn't known.
 private struct StatRow: View {
     let title: String
+    let symbol: String
     let value: String?
 
     var body: some View {
         HStack(spacing: 0) {
-            Text(title)
+            IconLabel(title, symbol: symbol)
                 .fixedSize()
             Spacer(minLength: 8)
             // Two very high speeds only fit on the line in smaller text.
@@ -381,6 +396,7 @@ private struct LoginSection: View {
     var body: some View {
         SwitchRow(
             title: "Launch at login",
+            symbol: "power",
             isOn: Binding(get: { model.isEnabled }, set: { model.setEnabled($0) })
         )
         if let message = model.errorMessage {
@@ -394,7 +410,7 @@ private struct ScratchpadSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Scratch pad")
+            IconLabel("Scratch pad", symbol: "note.text")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             PlainTextEditor(
@@ -418,13 +434,40 @@ private struct ScratchpadSection: View {
     }
 }
 
+/// An icon and a title. The icons share one width, which lines the titles up.
+private struct IconLabel: View {
+    static let iconWidth: CGFloat = 20
+    static let spacing: CGFloat = 8
+    /// Where the title starts.
+    static let textInset = iconWidth + spacing
+
+    let title: String
+    let symbol: String
+
+    init(_ title: String, symbol: String) {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: Self.iconWidth)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+}
+
 private struct SwitchRow: View {
     let title: String
+    let symbol: String
     @Binding var isOn: Bool
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            IconLabel(title, symbol: symbol).frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
