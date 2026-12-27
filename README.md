@@ -4,7 +4,7 @@
 
 A small macOS menu bar app for settings that usually take a trip to System Settings.
 
-<img src="docs/screenshot.png" alt="The SudoBar panel open below its menu bar icon, with switches, sound devices, storage, system stats and a scratch pad" width="320">
+<img src="docs/screenshot.png" alt="The SudoBar panel open below its menu bar icon, with switches, Bluetooth devices, sound devices, storage, system stats and a scratch pad" width="320">
 
 **Mac only:** this app runs only on macOS. It does not support Windows, Linux, iPhone or iPad.
 
@@ -16,6 +16,7 @@ A small macOS menu bar app for settings that usually take a trip to System Setti
 | --- | --- |
 | **Auto-hide Dock** | Turn Dock auto-hide on or off instantly. |
 | **Keep screen awake** | Stop the display and the Mac from sleeping when idle, like `caffeinate -d`, for 1, 3 or 6 hours or with no limit. The time options appear while it is on. Your choice is saved on this Mac: after a restart it turns back on when the app opens, and a time limit keeps its original end time. It only works while the app is running, so also turn on **Launch at login**. |
+| **Bluetooth devices** | One row each for your keyboard, mouse and headphones. Choose a paired device once, then click **Connect** whenever you need it. Your choices are saved on this Mac. To pair a new device, choose **Pair new device…** in the menu, which opens System Settings. |
 | **Sound output** | Choose the output device. |
 | **Sound input** | Choose the input device and check its live input level directly below the picker. Enable the meter once to grant microphone access. It measures peak levels in dBFS while the panel is open. |
 | **Storage** | Percentage of the startup disk in use, with free and total size. Free space includes what macOS can clear when needed, as in Finder. |
@@ -39,7 +40,7 @@ The device lists update when you plug in or remove a device, or when you change 
 3. Open it. macOS blocks it the first time, because the app is not notarized by Apple.
 4. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to the SudoBar message.
 
-Click the **su** icon in the menu bar to open the panel. The app does not update itself: to update, quit it and repeat these steps with the new version. macOS may ask for microphone access again. Older versions are on the [Releases page](https://github.com/akhil-code/sudobar/releases).
+Click the **su** icon in the menu bar to open the panel. The app does not update itself: to update, quit it and repeat these steps with the new version. macOS may ask for microphone and Bluetooth access again. Older versions are on the [Releases page](https://github.com/akhil-code/sudobar/releases).
 
 ### Build from source
 
@@ -67,6 +68,7 @@ SudoBar/
   PanelView.swift          The panel, one section per feature
   Dock/                    Dock auto-hide
   Awake/                   Keep screen awake (IOKit power assertion) and its saved setting
+  Bluetooth/               Saved keyboard, mouse and headphones (IOBluetooth and CoreBluetooth)
   Sound/                   Input and output devices (Core Audio)
   Storage/                 Startup disk space
   Stats/                   CPU, memory, GPU and network speed

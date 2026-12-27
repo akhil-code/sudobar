@@ -39,6 +39,114 @@ struct DockModelTests {
 }
 
 @MainActor
+struct BluetoothModelTests {
+    @Test func remembersTheChosenDeviceAfterRelaunch() {
+        let store = FakeBluetoothStore()
+        let model = BluetoothModel(service: FakeBluetooth(), store: store)
+        #expect(BluetoothKind.allCases.allSatisfy { model.status(of: $0) == .notChosen })
+        model.choose("00-02", for: .headphones)
+        model.choose("00-04", for: .mouse)
+
+        let relaunched = BluetoothModel(service: FakeBluetooth(), store: store)
+        #expect(relaunched.saved[.headphones] == SavedBluetoothDevice(id: "00-02", name: "AirPods"))
+        #expect(relaunched.status(of: .headphones) == .disconnected)
+        #expect(relaunched.status(of: .mouse) == .connected)
+        #expect(relaunched.status(of: .keyboard) == .notChosen)
+    }
+
+    @Test func listsMatchesThenUnknownWithConnectedFirstAndSameNamesToldApart() {
+        let model = BluetoothModel(service: FakeBluetooth(), store: FakeBluetoothStore())
+        let choices = model.choices(for: .keyboard)
+        #expect(choices.matching.map(\.title) == ["Magic Keyboard"])
+        #expect(choices.other.map(\.title) == ["Pebble (00-04)", "Keychron", "Pebble (00-03)"])
+    }
+
+    @Test func keepsShowingASavedDeviceThatIsNoLongerPaired() {
+        let bluetooth = FakeBluetooth()
+        let model = BluetoothModel(service: bluetooth, store: FakeBluetoothStore())
+        model.choose("00-02", for: .headphones)
+        bluetooth.devices = []
+        model.refresh()
+        #expect(model.choices(for: .headphones).matching.map(\.title) == ["AirPods"])
+        #expect(model.choices(for: .keyboard).matching.isEmpty)
+    }
+
+    @Test func connectsTheSavedDeviceOnceAtATime() async throws {
+        let bluetooth = FakeBluetooth()
+        let model = BluetoothModel(service: bluetooth, store: FakeBluetoothStore())
+        await model.connect(.headphones)
+        #expect(bluetooth.requests.isEmpty)
+
+        model.choose("00-02", for: .headphones)
+        bluetooth.isHolding = true
+        let first = Task { await model.connect(.headphones) }
+        for _ in 0..<100 where bluetooth.requests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.status(of: .headphones) == .connecting)
+        await model.connect(.headphones)
+        #expect(bluetooth.requests == ["00-02"])
+        bluetooth.isHolding = false
+        await first.value
+        #expect(model.status(of: .headphones) == .connected && model.errorMessage == nil)
+    }
+
+    @Test func failureIsReportedThenCleared() async {
+        let bluetooth = FakeBluetooth()
+        let model = BluetoothModel(service: bluetooth, store: FakeBluetoothStore())
+        model.choose("00-02", for: .headphones)
+        bluetooth.failure = .off
+        await model.connect(.headphones)
+        #expect(model.status(of: .headphones) == .disconnected)
+        #expect(model.errorMessage == "Couldn't connect to AirPods. Bluetooth is off.")
+        bluetooth.failure = nil
+        await model.connect(.headphones)
+        #expect(model.status(of: .headphones) == .connected && model.errorMessage == nil)
+    }
+
+    @Test func readsNothingWithoutAccess() {
+        let bluetooth = FakeBluetooth()
+        bluetooth.access = .notAsked
+        let model = BluetoothModel(service: bluetooth, store: FakeBluetoothStore())
+        #expect(model.access == .notAsked && bluetooth.reads == 0)
+        model.requestAccess()
+        model.refresh()
+        #expect(model.access == .allowed && model.devices.count == 5)
+    }
+
+    @Test func updatesOnlyWhileThePanelIsOpen() async throws {
+        let bluetooth = FakeBluetooth()
+        let model = BluetoothModel(service: bluetooth, store: FakeBluetoothStore(), sleep: { _ in
+            try await Task.sleep(for: .milliseconds(5))
+        })
+        model.setUpdating(true)
+        for _ in 0..<100 where bluetooth.reads < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(bluetooth.reads >= 4)
+        model.setUpdating(false)
+        let reads = bluetooth.reads
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(bluetooth.reads == reads)
+    }
+
+    @Test func readsTheKindFromTheBluetoothClass() {
+        #expect(BluetoothKind.kinds(majorClass: 5, minorClass: 0x10) == [.keyboard])
+        #expect(BluetoothKind.kinds(majorClass: 5, minorClass: 0x25) == [.mouse])
+        #expect(BluetoothKind.kinds(majorClass: 5, minorClass: 0x30) == [.keyboard, .mouse])
+        #expect(BluetoothKind.kinds(majorClass: 4, minorClass: 6) == [.headphones])
+        #expect(BluetoothKind.kinds(majorClass: 0, minorClass: 0).isEmpty)
+    }
+
+    @Test func storeRoundTrips() throws {
+        let name = "SudoBarTests.bluetooth"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = SystemBluetoothStore(defaults: defaults)
+        #expect(store.load(.mouse) == nil)
+        store.save(SavedBluetoothDevice(id: "00-04", name: "Pebble"), for: .mouse)
+        #expect(store.load(.mouse) == SavedBluetoothDevice(id: "00-04", name: "Pebble"))
+        #expect(store.load(.keyboard) == nil)
+    }
+}
+
+@MainActor
 struct AwakeModelTests {
     @Test func startsOffAndTogglesBothWays() {
         let awake = FakeAwake()
@@ -447,6 +555,41 @@ private final class FakeAwakeStore: AwakeStore {
     init(_ setting: AwakeSetting = AwakeSetting()) { self.setting = setting }
     func load() -> AwakeSetting { setting }
     func save(_ setting: AwakeSetting) { self.setting = setting }
+}
+
+@MainActor
+private final class FakeBluetooth: BluetoothService {
+    var access = BluetoothAccess.allowed
+    var devices = [
+        BluetoothDevice(id: "00-01", name: "Magic Keyboard", kinds: [.keyboard]),
+        BluetoothDevice(id: "00-02", name: "AirPods", kinds: [.headphones]),
+        BluetoothDevice(id: "00-03", name: "Pebble"),
+        BluetoothDevice(id: "00-04", name: "Pebble", isConnected: true),
+        BluetoothDevice(id: "00-05", name: "Keychron"),
+    ]
+    var failure: BluetoothError?
+    var isHolding = false
+    private(set) var requests: [String] = []
+    private(set) var reads = 0
+
+    func requestAccess() { access = .allowed }
+    func pairedDevices() -> [BluetoothDevice] {
+        reads += 1
+        return devices
+    }
+    func connect(_ id: BluetoothDevice.ID) async throws {
+        requests.append(id)
+        while isHolding { await Task.yield() }
+        if let failure { throw failure }
+        if let index = devices.firstIndex(where: { $0.id == id }) { devices[index].isConnected = true }
+    }
+}
+
+@MainActor
+private final class FakeBluetoothStore: BluetoothStore {
+    var saved: [BluetoothKind: SavedBluetoothDevice] = [:]
+    func load(_ kind: BluetoothKind) -> SavedBluetoothDevice? { saved[kind] }
+    func save(_ device: SavedBluetoothDevice, for kind: BluetoothKind) { saved[kind] = device }
 }
 
 @MainActor

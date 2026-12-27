@@ -4,6 +4,7 @@ import SwiftUI
 struct SudoBarApp: App {
     @State private var dock = DockModel(service: SystemDockService())
     @State private var awake = AwakeModel(service: SystemAwakeService(), store: SystemAwakeStore())
+    @State private var bluetooth = BluetoothModel(service: SystemBluetoothService(), store: SystemBluetoothStore())
     @State private var sound = SoundModel(service: CoreAudioService())
     @State private var micMeter = MicMeterModel()
     @State private var storage = StorageModel(service: SystemStorageService())
@@ -14,7 +15,7 @@ struct SudoBarApp: App {
     var body: some Scene {
         MenuBarExtra(AppInfo.name, image: .menuBarIcon) {
             PanelView(
-                dock: dock, awake: awake, sound: sound, micMeter: micMeter,
+                dock: dock, awake: awake, bluetooth: bluetooth, sound: sound, micMeter: micMeter,
                 storage: storage, stats: stats, login: login, scratchpad: scratchpad
             )
         }

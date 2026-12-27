@@ -56,6 +56,17 @@ struct LiveSystemTests {
         }
     }
 
+    /// Needs Bluetooth access for the app. Asks only for devices that are already connected, or
+    /// for one that isn't paired, so nothing changes.
+    @Test func listsBluetoothDevicesAndConnects() async throws {
+        let service = SystemBluetoothService()
+        try #require(service.access == .allowed)
+        let devices = service.pairedDevices()
+        #expect(Set(devices.map(\.id)).count == devices.count)
+        for device in devices where device.isConnected { try await service.connect(device.id) }
+        await #expect(throws: BluetoothError.notPaired) { try await service.connect("00-00-00-00-00-00") }
+    }
+
     @Test func readsStorageAndStats() async throws {
         let disk = try #require(SystemStorageService().diskSpace())
         #expect(disk.free > 0 && disk.free < disk.total)

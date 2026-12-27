@@ -24,6 +24,7 @@ struct ScreenshotTests {
         let panel = PanelView(
             dock: DockModel(service: SampleDock()),
             awake: awake,
+            bluetooth: BluetoothModel(service: SampleBluetooth(), store: SampleBluetoothStore()),
             sound: SoundModel(service: SampleAudio()),
             micMeter: MicMeterModel(state: .level(-18)),
             storage: StorageModel(service: SampleStorage()),
@@ -129,6 +130,26 @@ private final class SampleAwake: AwakeService {
 private struct SampleAwakeStore: AwakeStore {
     func load() -> AwakeSetting { AwakeSetting() }
     func save(_ setting: AwakeSetting) {}
+}
+
+private struct SampleBluetooth: BluetoothService {
+    let access = BluetoothAccess.allowed
+    func requestAccess() {}
+    func pairedDevices() -> [BluetoothDevice] {
+        [
+            BluetoothDevice(id: "keyboard", name: "Magic Keyboard", kinds: [.keyboard], isConnected: true),
+            BluetoothDevice(id: "mouse", name: "Magic Mouse", kinds: [.mouse], isConnected: true),
+            BluetoothDevice(id: "headphones", name: "AirPods Pro", kinds: [.headphones]),
+        ]
+    }
+    func connect(_ id: BluetoothDevice.ID) {}
+}
+
+private struct SampleBluetoothStore: BluetoothStore {
+    func load(_ kind: BluetoothKind) -> SavedBluetoothDevice? {
+        SampleBluetooth().pairedDevices().first { $0.kinds.contains(kind) }.map { SavedBluetoothDevice(id: $0.id, name: $0.name) }
+    }
+    func save(_ device: SavedBluetoothDevice, for kind: BluetoothKind) {}
 }
 
 private struct SampleAudio: AudioService {

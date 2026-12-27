@@ -5,6 +5,7 @@ import SwiftUI
 struct PanelView: View {
     let dock: DockModel
     let awake: AwakeModel
+    let bluetooth: BluetoothModel
     let sound: SoundModel
     let micMeter: MicMeterModel
     let storage: StorageModel
@@ -20,6 +21,8 @@ struct PanelView: View {
 
             DockSection(model: dock)
             AwakeSection(model: awake)
+            Divider()
+            BluetoothSection(model: bluetooth)
             Divider()
             SoundSection(model: sound, micMeter: micMeter)
             Divider()
@@ -41,6 +44,7 @@ struct PanelView: View {
         .frame(width: 300)
         .background(WindowVisibilityReader { visible in
             isPanelVisible = visible
+            bluetooth.setUpdating(visible)
             stats.setMeasuring(visible)
             micMeter.setInput(visible ? sound.input.selectedID : nil)
         })
@@ -103,6 +107,102 @@ private struct AwakeSection: View {
         }
         if let message = model.errorMessage {
             ErrorText(message)
+        }
+    }
+}
+
+private struct BluetoothSection: View {
+    let model: BluetoothModel
+
+    var body: some View {
+        switch model.access {
+        case .notAsked:
+            Button("Enable Bluetooth devices") { model.requestAccess() }
+        case .denied:
+            Text("To connect your devices, allow Bluetooth access in System Settings → Privacy & Security → Bluetooth.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .allowed:
+            VStack(spacing: 6) {
+                ForEach(BluetoothKind.allCases) { kind in
+                    BluetoothRow(kind: kind, model: model)
+                }
+            }
+            if let message = model.errorMessage {
+                ErrorText(message)
+            }
+        }
+    }
+}
+
+/// An icon, a device menu and a connect button on one line.
+private struct BluetoothRow: View {
+    let kind: BluetoothKind
+    let model: BluetoothModel
+    @Environment(\.openURL) private var openURL
+    @State private var pickerID = 0
+
+    /// The menu item that opens System Settings. It can't clash with an address.
+    private static let pairNew = "pair-new"
+
+    var body: some View {
+        let choices = model.choices(for: kind)
+        let status = model.status(of: kind)
+        HStack(spacing: 8) {
+            Image(systemName: kind.symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+                .help(kind.title)
+                .accessibilityHidden(true)
+            Picker(kind.title, selection: Binding(get: { model.saved[kind]?.id }, set: choose)) {
+                if status == .notChosen {
+                    Text("Choose \(kind.title.lowercased())").tag(BluetoothDevice.ID?.none)
+                }
+                options(choices.matching)
+                if !choices.other.isEmpty {
+                    Section("Other devices") { options(choices.other) }
+                }
+                Divider()
+                Text("Pair new device…").tag(Optional(Self.pairNew))
+            }
+            .id(pickerID)
+            .labelsHidden()
+            .fullWidthButton()
+            .help(model.saved[kind]?.name ?? kind.title)
+            Button { Task { await model.connect(kind) } } label: {
+                // The hidden text keeps every state the same size.
+                Text("Connect")
+                    .opacity(status == .connecting || status == .connected ? 0 : 1)
+                    .overlay {
+                        if status == .connecting { ProgressView().controlSize(.small) }
+                        if status == .connected { Image(systemName: "checkmark").foregroundStyle(.green) }
+                    }
+            }
+            .fixedSize()
+            .disabled(status != .disconnected)
+            .help(statusTitle(status))
+            .accessibilityLabel("\(statusTitle(status)), \(kind.title)")
+        }
+    }
+
+    private func options(_ choices: [BluetoothModel.Choice]) -> some View {
+        ForEach(choices) { Text($0.title).tag(Optional($0.id)) }
+    }
+
+    private func choose(_ id: BluetoothDevice.ID?) {
+        guard let id else { return }
+        guard id == Self.pairNew else { return model.choose(id, for: kind) }
+        // Not a device, so make a new menu that shows the saved choice again.
+        pickerID += 1
+        if let settings = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") { openURL(settings) }
+    }
+
+    private func statusTitle(_ status: BluetoothModel.Status) -> String {
+        switch status {
+        case .notChosen, .disconnected: "Connect"
+        case .connecting: "Connecting…"
+        case .connected: "Connected"
         }
     }
 }
