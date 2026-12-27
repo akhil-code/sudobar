@@ -16,8 +16,15 @@ struct PanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(AppInfo.name)
-                .font(.headline)
+            HStack(spacing: IconLabel.spacing) {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable()
+                    .frame(width: 24, height: 24)
+                    .frame(width: IconLabel.iconWidth)
+                    .accessibilityHidden(true)
+                Text(AppInfo.name)
+                    .font(.headline)
+            }
 
             DockSection(model: dock)
             AwakeSection(model: awake)
@@ -26,9 +33,7 @@ struct PanelView: View {
             Divider()
             SoundSection(model: sound, micMeter: micMeter)
             Divider()
-            StorageSection(model: storage)
-            Divider()
-            StatsSection(model: stats)
+            SystemSection(stats: stats, storage: storage)
             Divider()
             LoginSection(model: login)
             Divider()
@@ -41,7 +46,7 @@ struct PanelView: View {
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 340)
         .background(WindowVisibilityReader { visible in
             isPanelVisible = visible
             bluetooth.setUpdating(visible)
@@ -87,28 +92,12 @@ private struct AwakeSection: View {
     let model: AwakeModel
 
     var body: some View {
-        SwitchRow(
-            title: "Keep screen awake",
-            symbol: "sun.max",
-            isOn: Binding(get: { model.isEnabled }, set: { model.setEnabled($0) })
-        )
-        if model.isEnabled {
-            VStack(alignment: .leading, spacing: 4) {
-                Picker(selection: Binding(get: { model.limit }, set: { model.setLimit($0) })) {
-                    ForEach(AwakeLimit.allCases) { limit in
-                        Text(limit.title).tag(limit)
-                    }
-                } label: {
-                    IconLabel("Keep awake for", symbol: "timer")
-                }
-                .foregroundStyle(.secondary)
-                if let endDate = model.endDate {
-                    Text("Until \(endDate, format: .dateTime.hour().minute())")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, IconLabel.textInset)
-                }
-            }
+        HStack(spacing: 0) {
+            IconLabel("Keep screen awake", symbol: "sun.max")
+                .fixedSize()
+                .help(model.endDate.map { "On until \($0.formatted(date: .omitted, time: .shortened))" } ?? "")
+            Spacer(minLength: 8)
+            AwakePicker(model: model)
         }
         if let message = model.errorMessage {
             ErrorText(message)
@@ -129,7 +118,8 @@ private struct BluetoothSection: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         case .allowed:
-            VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel("Bluetooth devices")
                 ForEach(BluetoothKind.allCases) { kind in
                     BluetoothRow(kind: kind, model: model)
                 }
@@ -224,8 +214,10 @@ private struct SoundSection: View {
     let micMeter: MicMeterModel
 
     var body: some View {
-        DevicePicker(title: "Sound output", symbol: "speaker.wave.2", direction: .output, model: model)
-        DevicePicker(title: "Sound input", symbol: "mic", direction: .input, model: model)
+        SectionLabel("Sound")
+            .padding(.bottom, -6)
+        DevicePicker(title: "Output", symbol: "speaker.wave.2", direction: .output, model: model)
+        DevicePicker(title: "Input", symbol: "mic", direction: .input, model: model)
         MicMeterRow(model: micMeter)
         if let message = model.errorMessage {
             ErrorText(message)
@@ -282,9 +274,7 @@ private struct DevicePicker: View {
         let state = model.state(for: direction)
         VStack(alignment: .leading, spacing: 4) {
             IconLabel(title, symbol: symbol)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Picker(title, selection: Binding(
+            Picker("Sound \(title.lowercased())", selection: Binding(
                 get: { state.selectedID },
                 set: { id in
                     if let id { model.select(id, for: direction) }
@@ -305,35 +295,26 @@ private struct DevicePicker: View {
     }
 }
 
-private struct StorageSection: View {
-    let model: StorageModel
+private struct SystemSection: View {
+    let stats: StatsModel
+    let storage: StorageModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            StatRow(title: "Storage", symbol: "internaldrive", value: model.disk.map { "\(Format.percent($0.usedFraction)) used" })
-            if let disk = model.disk {
-                ProgressView(value: disk.usedFraction)
-                    .accessibilityHidden(true)
-                Text("\(Format.size(disk.free)) free of \(Format.size(disk.total))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-private struct StatsSection: View {
-    let model: StatsModel
-
-    var body: some View {
-        let stats = model.stats
+        let stats = stats.stats
         VStack(alignment: .leading, spacing: 6) {
-            IconLabel("System", symbol: "gauge.with.dots.needle.50percent")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            SectionLabel("System")
             UsageRow(title: "CPU", symbol: "cpu", fraction: stats.cpu)
             UsageRow(title: "Memory", symbol: "memorychip", fraction: stats.memory)
             UsageRow(title: "GPU", symbol: "square.3.layers.3d", fraction: stats.gpu)
+            VStack(alignment: .leading, spacing: 2) {
+                UsageRow(title: "Storage", symbol: "internaldrive", fraction: storage.disk?.usedFraction)
+                if let disk = storage.disk {
+                    Text("\(Format.size(disk.free)) free of \(Format.size(disk.total))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, UsageRow.barInset)
+                }
+            }
             StatRow(title: "Download / Upload", symbol: "arrow.up.arrow.down", value: speeds(stats))
         }
     }
@@ -346,14 +327,19 @@ private struct StatsSection: View {
 
 /// A title, a bar and a percentage on one line. The fixed widths line the bars up.
 private struct UsageRow: View {
+    private static let titleWidth = IconLabel.textInset + 56
+    private static let spacing: CGFloat = 8
+    /// Where the bar starts.
+    static let barInset = titleWidth + spacing
+
     let title: String
     let symbol: String
     let fraction: Double?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             IconLabel(title, symbol: symbol)
-                .frame(width: IconLabel.textInset + 56, alignment: .leading)
+                .frame(width: Self.titleWidth, alignment: .leading)
             ProgressView(value: fraction ?? 0)
                 .accessibilityHidden(true)
             Text(fraction.map { Format.percent($0) } ?? "–")
@@ -410,9 +396,7 @@ private struct ScratchpadSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            IconLabel("Scratch pad", symbol: "note.text")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            SectionLabel("Scratch pad")
             PlainTextEditor(
                 text: Binding(get: { model.text }, set: { model.setText($0) }),
                 label: "Scratch pad"
@@ -431,6 +415,19 @@ private struct ScratchpadSection: View {
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
             .clipShape(.rect(cornerRadius: 6))
         }
+    }
+}
+
+/// The title of a group of settings.
+private struct SectionLabel: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

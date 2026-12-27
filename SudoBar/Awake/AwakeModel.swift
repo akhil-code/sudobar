@@ -20,6 +20,11 @@ enum AwakeLimit: Int, CaseIterable, Identifiable {
         }
     }
 
+    /// Short enough for all options to fit on one line.
+    var shortTitle: String {
+        self == .always ? "Always" : "\(rawValue)h"
+    }
+
     /// `nil` means no limit.
     var seconds: Int? { self == .always ? nil : rawValue * 3600 }
 }
@@ -53,6 +58,15 @@ final class AwakeModel {
         limit = saved.limit
         isEnabled = service.isKeepingAwake
         if saved.isEnabled { resume(until: saved.endDate) }
+    }
+
+    /// The chosen option, or `nil` for off.
+    var selection: AwakeLimit? { isEnabled ? limit : nil }
+
+    func select(_ option: AwakeLimit?) {
+        guard let option else { return setEnabled(false) }
+        setLimit(option)
+        if !isEnabled { setEnabled(true) }
     }
 
     func setEnabled(_ enabled: Bool) {

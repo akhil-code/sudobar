@@ -195,7 +195,26 @@ struct AwakeModelTests {
         #expect(model.isEnabled && model.errorMessage == nil)
     }
 
+    @Test func oneSelectionCoversOffAndEveryLimit() throws {
+        let awake = FakeAwake()
+        let store = FakeAwakeStore()
+        let model = AwakeModel(service: awake, store: store)
+        #expect(model.selection == nil)
+        for limit in AwakeLimit.allCases {
+            model.select(limit)
+            #expect(model.selection == limit && awake.isKeepingAwake)
+            #expect((model.endDate != nil) == (limit != .always))
+            #expect(store.setting == AwakeSetting(isEnabled: true, limit: limit, endDate: model.endDate))
+        }
+        model.select(nil)
+        #expect(model.selection == nil && !awake.isKeepingAwake && model.endDate == nil)
+        awake.failure = PowerAssertionError(status: -50)
+        model.select(.oneHour)
+        #expect(model.selection == nil && model.errorMessage != nil)
+    }
+
     @Test func limitsMatchTheirTitles() {
+        #expect(AwakeLimit.allCases.map(\.shortTitle) == ["1h", "3h", "6h", "Always"])
         #expect(AwakeLimit.allCases.map(\.title) == ["1 hour", "3 hours", "6 hours", "Always"])
         #expect(AwakeLimit.allCases.map(\.seconds) == [3600, 10800, 21600, nil])
     }
@@ -525,6 +544,46 @@ struct ScratchpadTests {
 }
 
 // MARK: - Fakes
+
+@MainActor
+struct AwakePickerTests {
+    @Test func clicksSelectAndAFailureShowsOffAgain() async throws {
+        let awake = FakeAwake()
+        let model = AwakeModel(service: awake, store: FakeAwakeStore())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 80), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AwakePicker(model: model))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let control = try #require(window.contentView.flatMap(segments))
+        #expect((0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Off", "1h", "3h", "6h", "Always"])
+        #expect(control.selectedSegment == 0)
+
+        func click(_ segment: Int) async throws {
+            control.selectedSegment = segment
+            control.sendAction(control.action, to: control.target)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        for (segment, option) in AwakePicker.options.enumerated().reversed() {
+            try await click(segment)
+            #expect(model.selection == option && control.selectedSegment == segment)
+        }
+        // Changes from elsewhere show too, such as a time limit that ends.
+        model.select(.sixHours)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(control.selectedSegment == 3)
+        model.select(nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(control.selectedSegment == 0)
+
+        awake.failure = PowerAssertionError(status: -50)
+        try await click(2)
+        #expect(model.selection == nil && control.selectedSegment == 0)
+    }
+
+    private func segments(in view: NSView) -> NSSegmentedControl? {
+        view as? NSSegmentedControl ?? view.subviews.lazy.compactMap(segments).first
+    }
+}
 
 @MainActor
 private final class FakeScratchpad: ScratchpadService {
